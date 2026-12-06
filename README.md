@@ -6,8 +6,8 @@
 # В каталоге ./devops-stack укажите адрес, логин, пароль для postgressql 
 ```
 cd ./devops-stack
-chmod +x ./prepare-postgres.sh <br>
-./prepare-postgres.sh <br>
+chmod +x ./prepare-postgres.sh
+./prepare-postgres.sh
 ```
 
 # Проверить файл docker-compose.yml и далее запустить сборку: 
