@@ -1,0 +1,387 @@
+{
+  "name": "CI Orchestrator - Gitea Jenkins SonarQube Telegram",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "gitea-push",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "8de25ed3-3ad1-475f-895c-1e8fa24bb44b",
+      "name": "Gitea Push Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        80,
+        160
+      ],
+      "webhookId": "c4733bd2-8684-4900-80e1-a59a390d09cd"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\n// ================= НАСТРОЙКИ: отредактируйте =================\nconst WEBHOOK_SECRET = 'REPLACE_WITH_GITEA_SECRET'; // пусто '' = проверка выключена\n// =============================================================\n\nconst item = $input.first().json;\nconst headers = {};\nfor (const [k, v] of Object.entries(item.headers || {})) {\n  headers[k.toLowerCase()] = v;\n}\n\nlet body = item.body;\nlet raw;\nif (typeof body === 'string') {\n  raw = body;\n  try { body = JSON.parse(body); } catch (e) {}\n} else {\n  raw = JSON.stringify(body);\n}\n\nif (WEBHOOK_SECRET) {\n  const sig = headers['x-gitea-signature'] || '';\n  const expected = crypto.createHmac('sha256', WEBHOOK_SECRET).update(raw).digest('hex');\n  if (sig !== expected) {\n    throw new Error('Invalid X-Gitea-Signature - request rejected');\n  }\n}\n\n// push удаления ветки пропускаем\nif (body.deleted) return [];\n\nconst branch = (body.ref || '').replace('refs/heads/', '');\nreturn [{\n  json: {\n    branch,\n    commit: body.after || '',\n    repoUrl: (body.repository && (body.repository.clone_url || body.repository.html_url)) || '',\n    repo: (body.repository && body.repository.full_name) || 'project',\n    runId: crypto.randomUUID(),\n    jenkinsCallbackUrl: 'http://n8n:5678/webhook/jenkins-done'\n  }\n}];"
+      },
+      "id": "bddc23fa-c766-4534-b95f-792c9bd8cb14",
+      "name": "Parse Push & Validate Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        304,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://jenkins.dev1c.tech/job/quality-pipeline/buildWithParameters",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "REPO_URL",
+              "value": "={{ $json.repoUrl }}"
+            },
+            {
+              "name": "BRANCH",
+              "value": "={{ $json.branch }}"
+            },
+            {
+              "name": "COMMIT",
+              "value": "={{ $json.commit }}"
+            },
+            {
+              "name": "RUN_ID",
+              "value": "={{ $json.runId }}"
+            },
+            {
+              "name": "N8N_CALLBACK_URL",
+              "value": "={{ $json.jenkinsCallbackUrl }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "2ed2410e-7fe9-4e3a-98cc-b3d487616c2c",
+      "name": "Trigger Jenkins Build",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        528,
+        160
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "sEqTGEa2JmbXqc6X",
+          "name": "Unnamed credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "87784f57-b431-421f-94a8-a4953b9dc7a2",
+              "leftValue": "={{ $json.statusCode }}",
+              "rightValue": "201",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "2f3e8ec5-bf4b-424c-82b6-0c5a14ebce84",
+      "name": "Trigger Failed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        720,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "REPLACE_TELEGRAM_CHAT_ID",
+        "text": "=\\u274c Failed to trigger Jenkins build (HTTP {{ $json.statusCode }}) for {{ $json.body }}",
+        "additionalFields": {}
+      },
+      "id": "aef3b1cb-d4e0-49dd-9da7-65ce0ce2971c",
+      "name": "Notify Trigger Failure",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        944,
+        32
+      ],
+      "webhookId": "126720be-588e-45cc-be7d-bf6e6a7aa453",
+      "credentials": {
+        "telegramApi": {
+          "id": "AJWyCRabQ9hft1Sa",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jenkins-done",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "22be61dc-20e1-473c-8f27-fefc67eefcc3",
+      "name": "Jenkins Done Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        80,
+        560
+      ],
+      "webhookId": "be20d786-7a70-4b89-9ecc-1dc5ecc4d3cc"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ================= НАСТРОЙКИ: отредактируйте =================\nconst PUBLIC_GITEA  = 'http://REPLACE_PUBLIC_GITEA_HOST:3000';\nconst PUBLIC_JENKINS = 'http://REPLACE_PUBLIC_JENKINS_HOST:8186';\nconst PUBLIC_SONAR   = 'http://REPLACE_PUBLIC_SONAR_HOST:9000';\nconst PROJECT_KEY    = 'my-project'; // тот же ключ, что в sonar-scanner\n// =============================================================\n\nconst raw = $input.first().json.body;\nlet b = raw;\nif (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) {} }\nb = b || {};\n\nlet buildPath = '';\nif (b.buildUrl) {\n  try {\n    const u = new URL(b.buildUrl);\n    buildPath = u.pathname + u.search;\n  } catch (e) { buildPath = b.buildUrl; }\n}\n\nconst repo = b.repo || b.repository || '';\n\nreturn [{\n  json: {\n    runId: b.runId || '',\n    status: b.status || 'UNKNOWN',\n    branch: b.branch || 'unknown',\n    commit: b.commit || '',\n    repo: repo,\n    buildUrl: buildPath ? PUBLIC_JENKINS.replace(/\\/$/, '') + buildPath : (b.buildUrl || ''),\n    projectKey: PROJECT_KEY,\n    publicGitea: PUBLIC_GITEA,\n    publicSonar: PUBLIC_SONAR\n  }\n}];"
+      },
+      "id": "14412390-a42b-427f-8d2d-1376247013d0",
+      "name": "Parse Jenkins Callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        304,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://sonarq.dev1c.tech/api/qualitygates/project_status",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "projectKey",
+              "value": "={{ $json.projectKey }}"
+            },
+            {
+              "name": "branch",
+              "value": "={{ $json.branch }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "7e963333-2afc-43f8-aa89-33003d187996",
+      "name": "Quality Gate Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        528,
+        560
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "sEqTGEa2JmbXqc6X",
+          "name": "Unnamed credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const cb = $('Parse Jenkins Callback').first().json;\nconst qg = $input.first().json || {};\n\nconst gateStatus = (qg.projectStatus && qg.projectStatus.status) || 'UNKNOWN';\nconst gateText = gateStatus === 'OK' ? 'PASSED' : (gateStatus === 'ERROR' ? 'FAILED' : gateStatus);\nconst ok = cb.status === 'SUCCESS' && gateStatus === 'OK';\nconst emoji = ok ? '\\u2705' : '\\u274c';\nconst short = (cb.commit || '').slice(0, 7);\n\nconst repoName = (cb.repo || 'project').replace(/^https?:\\/\\//, '');\nconst commitLink = String(cb.repo || '').startsWith('http')\n  ? `${cb.repo.replace(/\\.git$/, '')}/commit/${cb.commit}`\n  : `${cb.publicGitea}/${cb.repo}/commit/${cb.commit}`;\n\nconst text = [\n  `${emoji} Pipeline ${repoName} / ${cb.branch} @ ${short}`,\n  '',\n  `Quality Gate: ${gateText}`,\n  `Build: ${cb.status}`,\n  '',\n  `\\ud83d\\udd17 Commit: ${commitLink}`,\n  `\\ud83d\\udd17 Build: ${cb.buildUrl}`,\n  `\\ud83d\\udd17 Report: ${cb.publicSonar}/dashboard?id=${cb.projectKey}`\n].join('\\n');\n\nreturn [{ json: { text: text, chatId: 'REPLACE_TELEGRAM_CHAT_ID' } }];"
+      },
+      "id": "1146d63d-0bb7-4621-8c37-19497d78d2f1",
+      "name": "Build Status Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {}
+      },
+      "id": "86914440-7ae6-4215-a1ef-53701f7e93ba",
+      "name": "Send Telegram Status",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        560
+      ],
+      "webhookId": "44572c43-acd5-4597-8236-f16b3a9f7153",
+      "credentials": {
+        "telegramApi": {
+          "id": "AJWyCRabQ9hft1Sa",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "REPLACE_TELEGRAM_CHAT_ID",
+        "text": "=Started trigger Jenkins build (HTTP {{ $json.statusCode }}) for {{ $json.body }}",
+        "additionalFields": {}
+      },
+      "id": "d03e8eef-12b1-4b0c-9ecf-bfcc514538c9",
+      "name": "Notify Trigger Failure1",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        944,
+        240
+      ],
+      "webhookId": "df507926-60ce-48bf-b7fe-a652d0377964",
+      "credentials": {
+        "telegramApi": {
+          "id": "AJWyCRabQ9hft1Sa",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Gitea Push Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Push & Validate Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Push & Validate Signature": {
+      "main": [
+        [
+          {
+            "node": "Trigger Jenkins Build",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger Jenkins Build": {
+      "main": [
+        [
+          {
+            "node": "Trigger Failed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger Failed?": {
+      "main": [
+        [
+          {
+            "node": "Notify Trigger Failure",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Notify Trigger Failure1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Jenkins Done Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Jenkins Callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Jenkins Callback": {
+      "main": [
+        [
+          {
+            "node": "Quality Gate Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Quality Gate Status": {
+      "main": [
+        [
+          {
+            "node": "Build Status Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Status Message": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "edfdb1ef-eace-461d-b2b2-c94555630fdf",
+  "meta": {
+    "instanceId": "61cac4a7473d861a1a969fa97124df37c4b2270fa39def3b1c1ab5b57a51b889"
+  },
+  "nodeGroups": [],
+  "id": "cTI1VxgVqPktWAPu",
+  "tags": []
+}

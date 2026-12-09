@@ -1,0 +1,58 @@
+pipeline {
+    agent any
+    parameters {
+        string(name: 'REPO_URL', defaultValue: 'https://gitc.dev1c.tech/bessome/ut_ec')
+        string(name: 'BRANCH', defaultValue: 'master')
+        string(name: 'COMMIT', defaultValue: '')
+        string(name: 'N8N_CALLBACK_URL', defaultValue: 'http://192.168.6.186:5678/webhook/jenkins-done')
+        string(name: 'RUN_ID', defaultValue: 'test-auto')
+    }
+    environment {
+        SONAR_TOKEN = credentials('sonarq')
+    }
+    stages {
+        stage('Checkout') {
+            steps {
+                git branch: params.BRANCH, url: params.REPO_URL
+            }
+        }
+        stage('Build') {
+            steps {
+                sh 'echo "build your project here (mvn/gradle/npm/go build)"'
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                script {
+                    def scannerHome = tool 'sonar-scanner-ce'
+                    withSonarQubeEnv('sonarq') {
+                        sh """
+                        ${scannerHome}/bin/sonar-scanner \
+                          -Dsonar.projectKey=ut_ec \
+                          -Dsonar.projectVersion=1.0.0.${BUILD_NUMBER} 
+                        """
+                    }
+                }
+            }
+        }
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 10, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+    }
+    post {
+        always {
+            script {
+                sh """
+                curl -s -X POST '${params.N8N_CALLBACK_URL}' \
+                     -H 'Content-Type: application/json' \
+                     -d '{"runId":"${params.RUN_ID}","status":"${currentBuild.currentResult}","buildUrl":"${BUILD_URL}","commit":"${params.COMMIT}","branch":"${params.BRANCH}","repo":"${params.REPO_URL}"}'
+                """
+            }
+        }
+    }
+}
